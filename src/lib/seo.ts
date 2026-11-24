@@ -130,7 +130,7 @@ export function buildBrandDescription({ slug, name, bonus, codesCount, lastDateI
         ? `${codesCount} code${codesCount > 1 ? 's' : ''} partagé${codesCount > 1 ? 's' : ''} par nos parrains, dernière mise à jour le ${date}.`
         : `${codesCount} code${codesCount > 1 ? 's' : ''} partagé${codesCount > 1 ? 's' : ''} par nos parrains.`
     )
-    parts.push(pickVariant(slug, ['Copie le code en un clic.', 'Gratuit et sans inscription.'], 4))
+    parts.push(pickVariant(slug, ['Copie le code en un clic.', 'Copie-le sans créer de compte.'], 4))
   } else {
     parts.push(
       pickVariant(slug, [

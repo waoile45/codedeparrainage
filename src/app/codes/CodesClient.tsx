@@ -244,7 +244,7 @@ function CodeCardItem({ card, index, onRate, onContact, onEdit, onDelete, curren
         <div className="brand-row">
           <BrandLogo slug={card.slug} brand={card.brand} />
           <div className="brand-info">
-            <h3 className="brand-name">{card.brand}</h3>
+            <h2 className="brand-name">{card.brand}</h2>
             <p className="brand-desc">{card.description}</p>
           </div>
           <div className="reward-pill">{card.reward}</div>

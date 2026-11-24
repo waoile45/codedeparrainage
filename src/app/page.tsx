@@ -153,7 +153,7 @@ export const metadata = {
   // absolute : sans le template « %s | codedeparrainage.com » qui dupliquait la marque
   title: { absolute: 'Code de parrainage 2026 : codes partagés par la communauté' },
   description:
-    'Codes de parrainage publiés par des clients des marques : Fortuneo, Revolut, iGraal, Trade Republic… Copie le code, colle-le à l’inscription, touche la prime de bienvenue.',
+    'Codes de parrainage publiés par des clients des marques : Fortuneo, Revolut, iGraal, Trade Republic… Copie le code à l’inscription, touche la prime.',
   alternates: { canonical: 'https://www.codedeparrainage.com' },
   openGraph: {
     title: 'Code de parrainage 2026 : codes partagés par la communauté',

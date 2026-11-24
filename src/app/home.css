@@ -201,8 +201,12 @@ html.js .hp-annonce.reveal.in { transform: rotate(1.5deg); }
 
 /* ── Entrée du haut de page (au chargement, pas au défilement) ───────── */
 @keyframes hp-rise { from { opacity: 0; transform: translate3d(0, 22px, 0); } to { opacity: 1; transform: none; } }
-html.js .hp-lede, html.js .hp-search, html.js .hp-popular, html.js .hp-hero-demo { animation: hp-rise .8s cubic-bezier(.2,.8,.2,1) both; }
-html.js .hp-lede { animation-delay: .08s; }
+html.js .hp-search, html.js .hp-popular, html.js .hp-hero-demo { animation: hp-rise .8s cubic-bezier(.2,.8,.2,1) both; }
+/* Le paragraphe d'intro est l'élément LCP de l'accueil sur mobile : partir
+   d'une opacité nulle retardait le LCP de ~3,8 s (Lighthouse, 24 nov. 2026).
+   Il monte sans fondu, il est donc peint dès le premier rendu. */
+@keyframes hp-slide { from { transform: translate3d(0, 22px, 0); } to { transform: none; } }
+html.js .hp-lede { animation: hp-slide .8s cubic-bezier(.2,.8,.2,1) .08s both; }
 html.js .hp-search { animation-delay: .16s; }
 html.js .hp-popular { animation-delay: .24s; }
 html.js .hp-hero-demo { animation-delay: .2s; animation-duration: 1s; }

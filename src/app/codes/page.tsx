@@ -2,17 +2,16 @@ import CodesClient from './CodesClient'
 import { createAnonSupabase } from '@/lib/supabase-server'
 import { formatBrandName } from '@/lib/seo'
 import { CATEGORIES } from '@/data/categories'
+import { pageMeta } from '@/lib/page-meta'
 
 // ISR 30 min : l'annuaire crawlable suit les publications de codes
 export const revalidate = 1800
 
-export const metadata = {
-  title: 'Codes de parrainage — Annuaire complet',
-  description: 'Parcours tous les codes de parrainage disponibles : banque, paris sportifs, crypto, cashback. Codes publiés par la communauté et mis à jour en temps réel.',
-  alternates: {
-    canonical: 'https://www.codedeparrainage.com/codes',
-  },
-}
+export const metadata = pageMeta({
+  path: '/codes',
+  title: 'Tous les codes de parrainage — codedeparrainage.com',
+  description: 'Parcours tous les codes de parrainage publiés par les membres : banque, paris sportifs, crypto, cashback. Les codes remontés récemment passent en tête.',
+})
 
 /**
  * Annuaire crawlable server-rendered : chaque marque avec ≥1 code actif est
