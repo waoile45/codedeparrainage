@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase";
 import { Medal, Ticket, Flame } from "@/components/Pictos";
 import "./classement.css";
 import AnimalAvatar from "@/components/AnimalAvatar";
+import { HIDDEN_FROM_RANKING } from "@/data/moderation";
 
 // Classement des parrains. Une idée par écran : le podium dessiné (les marches
 // montent à l'arrivée), les récompenses du mois, puis tout le classement avec
@@ -197,14 +198,16 @@ export default function ClassementPage() {
     fetchClassement();
   }, []);
 
-  const sorted = [...parrains].sort((a, b) => b.xp - a.xp || b.annonces - a.annonces);
+  // Comptes masqués du classement : voir src/data/moderation.ts. Leurs codes
+  // restent comptés dans le total publié.
+  const sorted = parrains.filter((p) => !HIDDEN_FROM_RANKING.has(p.id)).sort((a, b) => b.xp - a.xp || b.annonces - a.annonces);
   const top3   = sorted.slice(0, 3);
   const rest   = sorted.slice(3);
   const meRank = sorted.findIndex((p) => p.isMe) + 1;
   const me     = sorted.find((p) => p.isMe);
   const maxXp  = sorted[0]?.xp ?? 0;
   const totalAnnonces = parrains.reduce((a, p) => a + p.annonces, 0);
-  const publishers    = parrains.filter((p) => p.annonces > 0).length;
+  const publishers    = sorted.filter((p) => p.annonces > 0).length;
 
   const REWARDS = [
     { rank: 1, items: ["Badge « Top 1 » permanent sur ton profil", "Mention « Parrain du mois » pendant 30 jours", "5 crédits de boost"] },

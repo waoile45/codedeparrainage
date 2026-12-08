@@ -8,6 +8,7 @@ import { Bolt, Chat, Check, Crown, Cross, Flame, Gift, Handshake, Lock, Medal, P
 import ShareCode from "@/components/ShareCode";
 import Messagerie from "./Messagerie";
 import AnimalAvatar from "@/components/AnimalAvatar";
+import { HIDDEN_FROM_RANKING } from "@/data/moderation";
 
 type NavSection = "profil" | "annonces" | "messages" | "badges" | "quetes" | "credits" | "parametres" | "avis";
 
@@ -1013,7 +1014,7 @@ export default function ProfilPage() {
       supabase.from("users").select("id, pseudo, avatar_url, bio, xp, level, streak_days, last_login, created_at, badge_parrain_mois").eq("id", authUser.id).single(),
       supabase.from("announcements").select("id, code, description, bumps_today, created_at, companies(name, category, url_slug, referral_bonus_description)").eq("user_id", authUser.id).order("created_at", { ascending: false }),
       supabase.from("platform_reviews").select("id").eq("user_id", authUser.id).maybeSingle(),
-      supabase.from("users").select("id").order("xp", { ascending: false }).limit(3),
+      supabase.from("users").select("id").not("id", "in", `(${[...HIDDEN_FROM_RANKING].join(",")})`).order("xp", { ascending: false }).limit(3),
       supabase.from("messages").select("id", { count: "exact", head: true }).eq("receiver_id", authUser.id).eq("read", false),
     ]);
     setUnread(unreadCount ?? 0);
