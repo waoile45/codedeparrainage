@@ -20,6 +20,7 @@ export const MASS_PUBLISHERS: ReadonlySet<string> = new Set([
  */
 export const HIDDEN_FROM_RANKING: ReadonlySet<string> = new Set([
   ...MASS_PUBLISHERS,
+  '73487316-d9d6-4e81-bc85-1d87743bd4a8', // test-securite (compte de scripts/test-securite.mjs)
 ])
 
 /** Une page marque mérite d'être indexée si au moins un code vient d'un autre membre. */
