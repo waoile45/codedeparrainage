@@ -14,6 +14,14 @@ export const MASS_PUBLISHERS: ReadonlySet<string> = new Set([
   '64a61d7b-8298-4825-840b-2aea7d376fb7', // Wobani
 ])
 
+/**
+ * Comptes absents du classement (podium, liste, badge Top 3). Leur XP et leurs
+ * codes ne changent pas : ils ne prennent simplement pas la place d'un membre.
+ */
+export const HIDDEN_FROM_RANKING: ReadonlySet<string> = new Set([
+  ...MASS_PUBLISHERS,
+])
+
 /** Une page marque mérite d'être indexée si au moins un code vient d'un autre membre. */
 export function hasIndexableCode(userIds: Iterable<string | null | undefined>): boolean {
   for (const id of userIds) {
