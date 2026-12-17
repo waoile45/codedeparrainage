@@ -8,28 +8,9 @@ import { Cross } from "@/components/Pictos";
 import { FraicheurCode } from "@/components/FraicheurCode";
 import { trackCodeCopy } from "@/lib/track-copy";
 import AnimalAvatar from "@/components/AnimalAvatar";
+import { avecNotes, chargerLot, chargerNotes, type CodeCard, type LotCodes } from "@/lib/codes-feed";
 
 type Category = "Tout" | "banque" | "paris" | "cashback" | "energie" | "telephonie" | "crypto" | "assurance" | "shopping";
-
-interface CodeCard {
-  id: string;
-  userId: string;
-  brand: string;
-  slug: string;
-  description: string;
-  reward: string;
-  code: string;
-  category: string;
-  parrain: string;
-  niveau: string;
-  boosted: boolean;
-  avgRating: number;
-  testsOk: number;
-  testsKo: number;
-  lastTestedAt: string | null;
-  ratingCount: number;
-  topTag: string;
-}
 
 const CATEGORIES = ["Tout","banque","paris","cashback","energie","telephonie","crypto","assurance","shopping"];
 const CATEGORY_LABELS: Record<string,string> = { Tout:"Tout", banque:"Banque", paris:"Paris", cashback:"Cashback", energie:"Énergie", telephonie:"Téléphonie", crypto:"Crypto", assurance:"Assurance", shopping:"Shopping" };
@@ -228,17 +209,10 @@ function RatingModal({ card, onClose, onSubmitted }: RatingModalProps) {  // esl
 }
 
 function CodeCardItem({ card, index, onRate, onContact, onEdit, onDelete, currentUserId }: { card: CodeCard; index: number; onRate:(card:CodeCard)=>void; onContact:(card:CodeCard)=>void; onEdit:(card:CodeCard)=>void; onDelete:(card:CodeCard)=>void; currentUserId:string|null }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const obs = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setTimeout(() => setVisible(true), index*60); obs.disconnect(); } }, { threshold:0.1 });
-    if (ref.current) obs.observe(ref.current);
-    return () => obs.disconnect();
-  }, [index]);
   const niveauColor = NIVEAU_COLORS[card.niveau] ?? "#A39E93";
   const isOwn = currentUserId !== null && currentUserId === card.userId;
   return (
-    <div ref={ref} className={`code-card ${card.boosted?"boosted":""} ${isOwn?"own":""} ${visible?"visible":""}`}>
+    <div className={`code-card ${card.boosted?"boosted":""} ${isOwn?"own":""}`}>
       {card.boosted && <div className="boost-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L3 14h8l-1 8 10-12h-8z"/></svg><span>Annonce boostée</span></div>}
       <div className="card-top">
         <div className="brand-row">
@@ -297,24 +271,27 @@ function CodeCardItem({ card, index, onRate, onContact, onEdit, onDelete, curren
   );
 }
 
-export default function CodesClient() {
-  const PAGE_SIZE = 20;
-  const [codes, setCodes]           = useState<CodeCard[]>([]);
-  const [loading, setLoading]       = useState(true);
+/** `initial` : premier lot préparé par le serveur, affiché sans attendre la base. */
+export default function CodesClient({ initial, initialTotal }: { initial: LotCodes | null; initialTotal: number | null }) {
+  const [codes, setCodes]           = useState<CodeCard[]>(initial?.codes ?? []);
+  const [loading, setLoading]       = useState(!initial);
+  // Numéro de la dernière lecture lancée : une réponse plus ancienne est ignorée.
+  const lecture = useRef(0);
+  const premiere = useRef(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore]       = useState(false);
+  const [hasMore, setHasMore]       = useState(initial?.hasMore ?? false);
   const [page, setPage]             = useState(0);
   const [search, setSearch]         = useState("");
   const [activeCategory, setActiveCategory] = useState<Category>("Tout");
   const [sort, setSort]             = useState<"popular"|"recent">("popular");
   const [erreur, setErreur]         = useState(false);
-  const [count, setCount]           = useState(0); // eslint-disable-line @typescript-eslint/no-unused-vars
   // Total réel en base pour l'en-tête (count ne compte que les codes chargés).
-  const [total, setTotal]           = useState<number | null>(null);
+  const [total, setTotal]           = useState<number | null>(initialTotal);
   useEffect(() => {
+    if (initialTotal !== null) return;
     createClient().from("announcements").select("id", { count: "exact", head: true })
       .then(({ count: n }) => { if (typeof n === "number") setTotal(n); });
-  }, []);
+  }, [initialTotal]);
   const [ratingModal, setRatingModal] = useState<CodeCard|null>(null);
   const [editModal, setEditModal]   = useState<CodeCard|null>(null);
   const [editCode, setEditCode]     = useState("");
@@ -336,130 +313,55 @@ export default function CodesClient() {
     if (s) setSearch(s);
   }, []);
 
-  // Notes des annonces : calculées à part, pour afficher les cartes sans les attendre.
-  function notesDe(ratingsData: any[], id: string) {
-    const lignes = ratingsData.filter((r: any) => r.announcement_id === id);
-    const notes = lignes.map((r: any) => r.rating).filter(Boolean) as number[];
-    const tagCounts: Record<string, number> = {};
-    lignes.forEach((r: any) => (r.tags ?? []).forEach((tag: string) => { tagCounts[tag] = (tagCounts[tag] ?? 0) + 1; }));
-    return {
-      avgRating: notes.length ? notes.reduce((a, b) => a + b, 0) / notes.length : 0,
-      ratingCount: lignes.length,
-      topTag: Object.entries(tagCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
-    };
-  }
+  async function doFetch(pageNum: number, reset: boolean, category: Category, sortMode: "popular"|"recent", silencieux = false) {
+    const numero = ++lecture.current;
+    const perimee = () => numero !== lecture.current;
+    if (!silencieux) { if (reset) { setLoading(true); setErreur(false); } else setLoadingMore(true); }
 
-  async function doFetch(pageNum: number, reset: boolean, category: Category, sortMode: "popular"|"recent") {
-    if (reset) { setLoading(true); setErreur(false); } else setLoadingMore(true);
-
-    // Server-side category filter: get matching company IDs first
-    let companyIds: string[] | null = null;
-    if (category !== "Tout") {
-      const { data: companies } = await supabase.from("companies").select("id").eq("category", category);
-      companyIds = (companies ?? []).map((c: any) => c.id);
-      if (companyIds.length === 0) {
-        if (reset) { setCodes([]); setCount(0); setHasMore(false); setLoading(false); }
-        else setLoadingMore(false);
-        return;
+    try {
+      // Filtre par catégorie : d'abord les marques concernées
+      let companyIds: string[] | null = null;
+      if (category !== "Tout") {
+        const { data: companies, error } = await supabase.from("companies").select("id").eq("category", category);
+        if (error) throw error;
+        companyIds = (companies ?? []).map((c) => c.id as string);
       }
-    }
+      const lot: LotCodes = companyIds?.length === 0
+        ? { codes: [], hasMore: false }
+        : await chargerLot(supabase, { page: pageNum, sort: sortMode, companyIds });
+      if (perimee()) return;
 
-    const SELECT = `id, user_id, code, description, bumps_today, created_at, tests_ok, tests_ko, last_tested_at, companies(name, slug, category, referral_bonus_description), users(pseudo, level), boosts(active, ends_at)`;
-    let annQuery = supabase.from("announcements")
-      .select(SELECT)
-      .range(pageNum * PAGE_SIZE, (pageNum + 1) * PAGE_SIZE - 1);
-
-    if (sortMode === "popular") annQuery = annQuery.order("bumps_today", { ascending: false }).order("created_at", { ascending: false });
-    else annQuery = annQuery.order("created_at", { ascending: false });
-
-    if (companyIds) annQuery = annQuery.in("company_id", companyIds);
-
-    // Annonces boostées : en tri « Populaires », TOUTES celles dont le boost est
-    // en cours passent en tête du premier chargement (pas seulement celles du
-    // paquet de 20). Les deux requêtes partent en même temps.
-    let boostQuery: PromiseLike<{ data: any[] | null }> = Promise.resolve({ data: [] });
-    if (sortMode === "popular" && pageNum === 0) {
-      let bq = supabase.from("announcements")
-        .select(SELECT.replace("boosts(active, ends_at)", "boosts!inner(active, ends_at)"))
-        .eq("boosts.active", true)
-        .gt("boosts.ends_at", new Date().toISOString())
-        .order("created_at", { ascending: false })
-        .limit(60);
-      if (companyIds) bq = bq.in("company_id", companyIds);
-      boostQuery = bq;
-    }
-    const [{ data: pageData, error }, { data: bdata }] = await Promise.all([annQuery, boostQuery]);
-    if (error) {
-      console.error(error);
-      if (reset) { setErreur(true); setLoading(false); } else setLoadingMore(false);
-      return;
-    }
-
-    const boostedRows: any[] = bdata ?? [];
-    const boostedIds = new Set(boostedRows.map((r: any) => r.id));
-    const data = [...boostedRows, ...(pageData ?? []).filter((r: any) => !boostedIds.has(r.id))];
-
-    const mapped: CodeCard[] = data.map((row: any) => {
-      // Extraire le gain personnalisé si présent (format: __gain__texte\nreste)
-      const rawDesc = row.description ?? "";
-      let customReward: string | null = null;
-      let cleanDesc = rawDesc;
-      if (rawDesc.startsWith("__gain__")) {
-        const firstLine = rawDesc.split("\n")[0];
-        customReward = firstLine.replace("__gain__", "").trim();
-        cleanDesc = rawDesc.split("\n").slice(1).join("\n").trim();
-      }
-      return {
-        id:          row.id,
-        userId:      row.user_id ?? "",
-        code:        row.code,
-        description: cleanDesc || row.companies?.referral_bonus_description || "",
-        boosted:     (row.boosts ?? []).some((b: any) => b.active && new Date(b.ends_at) > new Date()),
-        brand:       row.companies?.name ?? "Inconnu",
-        slug:        row.companies?.slug ?? "",
-        category:    row.companies?.category ?? "shopping",
-        reward:      customReward ?? row.companies?.referral_bonus_description ?? "Offre de bienvenue",
-        parrain:     row.users?.pseudo ?? "Anonyme",
-        niveau:      row.users?.level ?? "Débutant",
-        avgRating:   0,
-        testsOk:     row.tests_ok ?? 0,
-        testsKo:     row.tests_ko ?? 0,
-        lastTestedAt: row.last_tested_at ?? null,
-        ratingCount: 0,
-        topTag:      "",
-      };
-    });
-
-    // Les annonces boostées passent en tête (tri "populaire").
-    // sort() est stable : à boost égal, l'ordre bumps/récence de la requête est conservé.
-    if (sortMode === "popular") {
-      mapped.sort((a, b) => Number(b.boosted) - Number(a.boosted));
-    }
-
-    setHasMore((pageData ?? []).length === PAGE_SIZE); // le paquet seul, sans les boostées ajoutées en tête
-
-    // Les cartes s'affichent tout de suite ; les notes arrivent juste après.
-    if (reset) {
-      setCodes(mapped);
-      setCount(mapped.length);
+      // Les cartes s'affichent tout de suite, avec les notes déjà connues ; les autres notes suivent.
+      setCodes(prev => {
+        const connues = new Map(prev.map(c => [c.id, c]));
+        if (!reset) return [...prev, ...lot.codes.filter(c => !connues.has(c.id))];
+        return lot.codes.map(c => {
+          const p = connues.get(c.id);
+          return p ? { ...c, avgRating: p.avgRating, ratingCount: p.ratingCount, topTag: p.topTag } : c;
+        });
+      });
+      setHasMore(lot.hasMore);
       setLoading(false);
-    } else {
-      // Une annonce boostée déjà affichée en tête ne revient pas dans la suite de la liste.
-      setCodes(prev => { const seen = new Set(prev.map(c => c.id)); const next = [...prev, ...mapped.filter(c => !seen.has(c.id))]; setCount(next.length); return next; });
+      setLoadingMore(false);
+
+      const notes = await chargerNotes(supabase, lot.codes.map(c => c.id));
+      if (!perimee() && notes.length) setCodes(prev => avecNotes(prev, notes));
+    } catch (e) {
+      console.error("Lecture des codes impossible", (e as { code?: string })?.code ?? "");
+      if (perimee() || silencieux) return; // le premier lot du serveur reste affiché
+      if (reset) setErreur(true);
+      setLoading(false);
       setLoadingMore(false);
     }
-
-    const ids = mapped.map((c) => c.id);
-    if (ids.length === 0) return;
-    const { data: ratingsData } = await supabase.from("user_ratings").select("announcement_id, rating, tags").in("announcement_id", ids);
-    if (!ratingsData?.length) return;
-    const idsAvecNotes = new Set(ratingsData.map((r: any) => r.announcement_id));
-    setCodes(prev => prev.map(c => idsAvecNotes.has(c.id) ? { ...c, ...notesDe(ratingsData, c.id) } : c));
   }
 
   useEffect(() => {
+    // Au premier affichage, les codes sont déjà là : on vérifie seulement en
+    // arrière-plan s'il y a du nouveau (la page est gardée 15 min en cache).
+    const silencieux = premiere.current && initial !== null;
+    premiere.current = false;
     setPage(0);
-    doFetch(0, true, activeCategory, sort);
+    doFetch(0, true, activeCategory, sort, silencieux);
   }, [activeCategory, sort]);
 
   function handleContact(card: CodeCard) {
@@ -529,9 +431,8 @@ export default function CodesClient() {
         .cat-pill:hover{color:var(--text-strong);box-shadow:inset 0 0 0 1.5px var(--text-dim)}
         .cat-pill.active{background:var(--accent);box-shadow:none;color:var(--accent-ink)}
         .cards-list{display:flex;flex-direction:column;gap:.9rem}
-        .code-card{background:var(--bg-raised);border-radius:18px;padding:1.4rem;box-shadow:inset 0 0 0 1px var(--border-md);opacity:0;transform:translateY(12px);transition:opacity .4s ease,transform .4s ease,box-shadow .2s;position:relative}
+        .code-card{background:var(--bg-raised);border-radius:18px;padding:1.4rem;box-shadow:inset 0 0 0 1px var(--border-md);transition:box-shadow .2s;position:relative}
         .code-card:hover{box-shadow:inset 0 0 0 1px var(--border-lg)}
-        .code-card.visible{opacity:1;transform:none}
         .code-card.boosted{box-shadow:inset 0 0 0 1.5px var(--accent)}
         .code-card.own{box-shadow:inset 0 0 0 1.5px var(--accent-text)}
         .boost-badge{display:inline-flex;align-items:center;gap:6px;padding:.25rem .65rem;background:var(--accent);border-radius:100px;font-size:.78rem;font-weight:700;color:var(--accent-ink);margin-bottom:1rem}

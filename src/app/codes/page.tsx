@@ -3,9 +3,10 @@ import { createAnonSupabase } from '@/lib/supabase-server'
 import { formatBrandName } from '@/lib/seo'
 import { CATEGORIES } from '@/data/categories'
 import { pageMeta } from '@/lib/page-meta'
+import { avecNotes, chargerLot, chargerNotes, type LotCodes } from '@/lib/codes-feed'
 
-// ISR 30 min : l'annuaire crawlable suit les publications de codes
-export const revalidate = 1800
+// ISR 15 min : le premier lot de codes est envoyé avec la page
+export const revalidate = 900
 
 export const metadata = pageMeta({
   path: '/codes',
@@ -32,14 +33,29 @@ async function getActiveBrands(): Promise<{ slug: string; name: string }[]> {
     .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
 }
 
+/** Premier lot de codes + total. En cas d'échec, null : le navigateur charge lui-même. */
+async function getPremierLot(): Promise<{ initial: LotCodes | null; total: number | null }> {
+  const supabase = createAnonSupabase()
+  try {
+    const [lot, { count }] = await Promise.all([
+      chargerLot(supabase, { page: 0, sort: 'popular' }),
+      supabase.from('announcements').select('id', { count: 'exact', head: true }),
+    ])
+    const notes = await chargerNotes(supabase, lot.codes.map((c) => c.id))
+    return { initial: { ...lot, codes: avecNotes(lot.codes, notes) }, total: count ?? null }
+  } catch {
+    return { initial: null, total: null }
+  }
+}
+
 export default async function CodesPage() {
-  const brands = await getActiveBrands()
+  const [brands, { initial, total }] = await Promise.all([getActiveBrands(), getPremierLot()])
 
   return (
     <>
       {/* Interface interactive — même comportement qu'avant.
           (Le H1 de la page est rendu par CodesClient, côté serveur aussi.) */}
-      <CodesClient />
+      <CodesClient initial={initial} initialTotal={total} />
 
       {/* ── Annuaire crawlable : marques avec codes actifs + hubs catégorie ── */}
       <section
