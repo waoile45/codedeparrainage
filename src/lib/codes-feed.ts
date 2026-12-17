@@ -23,7 +23,8 @@ export interface CodeCard {
   topTag: string;
 }
 
-export type LotCodes = { codes: CodeCard[]; hasMore: boolean };
+/** `total` : nombre de codes en base pour ce filtre, pas seulement ceux du lot. */
+export type LotCodes = { codes: CodeCard[]; hasMore: boolean; total: number | null };
 type Note = { announcement_id: string; rating: number | null; tags: string[] | null };
 type Ligne = {
   id: string; user_id: string | null; code: string; description: string | null;
@@ -65,26 +66,28 @@ function versCarte(row: Ligne): CodeCard {
 /** Un lot de codes. En tri « Populaires », toutes les annonces boostées ouvrent le premier lot. */
 export async function chargerLot(
   sb: SupabaseClient,
-  { page, sort, companyIds = null }: { page: number; sort: "popular" | "recent"; companyIds?: string[] | null },
+  { page, sort, categorie = null, taille = PAGE_SIZE }: { page: number; sort: "popular" | "recent"; categorie?: string | null; taille?: number },
 ): Promise<LotCodes> {
-  let lot = sb.from("announcements").select(SELECT).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+  // Filtre par catégorie dans la même requête : !inner écarte les autres marques.
+  const colonnes = categorie ? SELECT.replace("companies(", "companies!inner(") : SELECT;
+  let lot = sb.from("announcements").select(colonnes, { count: "exact" }).range(page * taille, (page + 1) * taille - 1);
   if (sort === "popular") lot = lot.order("bumps_today", { ascending: false });
-  lot = lot.order("created_at", { ascending: false });
-  if (companyIds) lot = lot.in("company_id", companyIds);
+  lot = lot.order("created_at", { ascending: false }).order("id");
+  if (categorie) lot = lot.eq("companies.category", categorie);
 
   let boostees: PromiseLike<{ data: unknown }> = Promise.resolve({ data: [] });
   if (sort === "popular" && page === 0) {
     let bq = sb.from("announcements")
-      .select(SELECT.replace("boosts(active, ends_at)", "boosts!inner(active, ends_at)"))
+      .select(colonnes.replace("boosts(active, ends_at)", "boosts!inner(active, ends_at)"))
       .eq("boosts.active", true)
       .gt("boosts.ends_at", new Date().toISOString())
       .order("created_at", { ascending: false })
       .limit(60);
-    if (companyIds) bq = bq.in("company_id", companyIds);
+    if (categorie) bq = bq.eq("companies.category", categorie);
     boostees = bq;
   }
 
-  const [{ data, error }, { data: bdata }] = await Promise.all([lot, boostees]);
+  const [{ data, error, count }, { data: bdata }] = await Promise.all([lot, boostees]);
   if (error) throw error;
   const lignes = (data ?? []) as unknown as Ligne[];
   const tete = (bdata ?? []) as Ligne[];
@@ -92,7 +95,7 @@ export async function chargerLot(
   const codes = [...tete, ...lignes.filter((r) => !vues.has(r.id))].map(versCarte);
   // Tri stable : à boost égal, l'ordre de la requête est conservé.
   if (sort === "popular") codes.sort((a, b) => Number(b.boosted) - Number(a.boosted));
-  return { codes, hasMore: lignes.length === PAGE_SIZE };
+  return { codes, hasMore: lignes.length === taille, total: count ?? null };
 }
 
 /** Ajoute les notes des membres aux cartes. */
@@ -116,4 +119,41 @@ export function avecNotes(codes: CodeCard[], notes: Note[]): CodeCard[] {
       topTag: Object.entries(tags).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
     };
   });
+}
+
+/** Tous les codes d'un filtre, pour la recherche (1 000 lignes au plus par requête). */
+export async function chargerTout(sb: SupabaseClient, sort: "popular" | "recent", categorie: string | null): Promise<CodeCard[]> {
+  const tous = new Map<string, CodeCard>();
+  for (let page = 0; ; page++) {
+    const { codes, hasMore } = await chargerLot(sb, { page, sort, categorie, taille: 1000 });
+    for (const c of codes) if (!tous.has(c.id)) tous.set(c.id, c);
+    if (!hasMore) return [...tous.values()];
+  }
+}
+
+// Autres noms sous lesquels une marque est cherchée.
+const ALIAS: Record<string, string> = {
+  "boursorama.com": "boursobank bourso",
+  "sumeria.fr": "sumeria",
+  "red-by-sfr.fr": "sfr",
+};
+
+/** Minuscules, sans accents ni ponctuation : « Énergie » et « energie » se valent. */
+const simplifier = (s: string) =>
+  s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const colle = (s: string) => s.replace(/ /g, "");
+
+/** Codes contenant tous les mots cherchés ; les marques correspondantes passent devant. */
+export function chercher(codes: CodeCard[], recherche: string, libelles: Record<string, string>): CodeCard[] {
+  const q = simplifier(recherche);
+  if (!q) return codes;
+  const mots = q.split(" ");
+  const parMarque: CodeCard[] = [], autres: CodeCard[] = [];
+  for (const c of codes) {
+    const marque = simplifier(`${c.brand} ${c.slug} ${ALIAS[c.slug] ?? ""}`);
+    if (mots.every((m) => marque.includes(m)) || colle(marque).includes(colle(q))) { parMarque.push(c); continue; }
+    const reste = simplifier(`${c.code} ${c.description} ${c.reward} ${c.parrain} ${libelles[c.category] ?? ""}`);
+    if (mots.every((m) => marque.includes(m) || reste.includes(m))) autres.push(c);
+  }
+  return [...parMarque, ...autres];
 }

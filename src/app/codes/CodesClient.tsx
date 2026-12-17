@@ -8,12 +8,12 @@ import { Cross } from "@/components/Pictos";
 import { FraicheurCode } from "@/components/FraicheurCode";
 import { trackCodeCopy } from "@/lib/track-copy";
 import AnimalAvatar from "@/components/AnimalAvatar";
-import { avecNotes, chargerLot, chargerNotes, type CodeCard, type LotCodes } from "@/lib/codes-feed";
+import { avecNotes, chargerLot, chargerNotes, chargerTout, chercher, type CodeCard, type LotCodes } from "@/lib/codes-feed";
 
-type Category = "Tout" | "banque" | "paris" | "cashback" | "energie" | "telephonie" | "crypto" | "assurance" | "shopping";
+type Category = "Tout" | "banque" | "paris" | "cashback" | "energie" | "telephonie" | "crypto" | "assurance" | "shopping" | "autre";
 
-const CATEGORIES = ["Tout","banque","paris","cashback","energie","telephonie","crypto","assurance","shopping"];
-const CATEGORY_LABELS: Record<string,string> = { Tout:"Tout", banque:"Banque", paris:"Paris", cashback:"Cashback", energie:"Énergie", telephonie:"Téléphonie", crypto:"Crypto", assurance:"Assurance", shopping:"Shopping" };
+const CATEGORIES = ["Tout","banque","paris","cashback","energie","telephonie","crypto","assurance","shopping","autre"];
+const CATEGORY_LABELS: Record<string,string> = { Tout:"Tout", banque:"Banque", paris:"Paris", cashback:"Cashback", energie:"Énergie", telephonie:"Téléphonie", crypto:"Crypto", assurance:"Assurance", shopping:"Shopping", autre:"Autre" };
 const NIVEAU_COLORS: Record<string,string> = { Débutant:"#A39E93", "Parrain Bronze":"#cd7f32", "Parrain Argent":"var(--accent)", "Parrain Or":"#f59e0b", "Super Parrain":"var(--accent)", "Parrain Légendaire":"#ec4899" };
 
 function BrandLogo({ slug, brand }: { slug: string; brand: string }) {
@@ -286,6 +286,10 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
   const [sort, setSort]             = useState<"popular"|"recent">("popular");
   const [erreur, setErreur]         = useState(false);
   // Total réel en base pour l'en-tête (count ne compte que les codes chargés).
+  const [nbFiltre, setNbFiltre]     = useState<number | null>(initial?.total ?? null);
+  // Recherche : elle porte sur tous les codes du filtre, chargés à la première frappe.
+  const [tout, setTout]             = useState<{ cle: string; codes: CodeCard[] } | null>(null);
+  const [rechercheKo, setRechercheKo] = useState(false);
   const [total, setTotal]           = useState<number | null>(initialTotal);
   useEffect(() => {
     if (initialTotal !== null) return;
@@ -319,16 +323,7 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
     if (!silencieux) { if (reset) { setLoading(true); setErreur(false); } else setLoadingMore(true); }
 
     try {
-      // Filtre par catégorie : d'abord les marques concernées
-      let companyIds: string[] | null = null;
-      if (category !== "Tout") {
-        const { data: companies, error } = await supabase.from("companies").select("id").eq("category", category);
-        if (error) throw error;
-        companyIds = (companies ?? []).map((c) => c.id as string);
-      }
-      const lot: LotCodes = companyIds?.length === 0
-        ? { codes: [], hasMore: false }
-        : await chargerLot(supabase, { page: pageNum, sort: sortMode, companyIds });
+      const lot = await chargerLot(supabase, { page: pageNum, sort: sortMode, categorie: category === "Tout" ? null : category });
       if (perimee()) return;
 
       // Les cartes s'affichent tout de suite, avec les notes déjà connues ; les autres notes suivent.
@@ -341,6 +336,7 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
         });
       });
       setHasMore(lot.hasMore);
+      setNbFiltre(lot.total);
       setLoading(false);
       setLoadingMore(false);
 
@@ -361,8 +357,33 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
     const silencieux = premiere.current && initial !== null;
     premiere.current = false;
     setPage(0);
+    setRechercheKo(false);
     doFetch(0, true, activeCategory, sort, silencieux);
   }, [activeCategory, sort]);
+
+  const cle = `${activeCategory}|${sort}`;
+  const enRecherche = search.trim() !== "";
+  const toutPret = tout?.cle === cle;
+  useEffect(() => {
+    if (!enRecherche || toutPret || rechercheKo) return;
+    let annule = false;
+    (async () => {
+      try {
+        const liste = await chargerTout(supabase, sort, activeCategory === "Tout" ? null : activeCategory);
+        const { data: notes } = await supabase.from("user_ratings").select("announcement_id, rating, tags").limit(1000);
+        if (!annule) setTout({ cle, codes: avecNotes(liste, (notes ?? []) as Parameters<typeof avecNotes>[1]) });
+      } catch {
+        if (!annule) setRechercheKo(true);
+      }
+    })();
+    return () => { annule = true; };
+  }, [enRecherche, toutPret, rechercheKo, cle]);
+
+  /** Applique un changement (édition, suppression) à la liste et à la recherche. */
+  function majCartes(f: (l: CodeCard[]) => CodeCard[]) {
+    setCodes(f);
+    setTout(prev => prev && { ...prev, codes: f(prev.codes) });
+  }
 
   function handleContact(card: CodeCard) {
     const dest = `/profil?tab=messages&to=${card.userId}&annonce=${card.id}`;
@@ -380,14 +401,14 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
     if (!editModal) return;
     setEditSaving(true);
     await supabase.from("announcements").update({ code: editCode.trim(), description: editDesc.trim() }).eq("id", editModal.id);
-    setCodes(prev => prev.map(c => c.id === editModal.id ? { ...c, code: editCode.trim(), description: editDesc.trim() } : c));
+    majCartes(prev => prev.map(c => c.id === editModal.id ? { ...c, code: editCode.trim(), description: editDesc.trim() } : c));
     setEditModal(null);
     setEditSaving(false);
   }
 
   async function handleDelete(card: CodeCard) {
     await supabase.from("announcements").delete().eq("id", card.id);
-    setCodes(prev => prev.filter(c => c.id !== card.id));
+    majCartes(prev => prev.filter(c => c.id !== card.id));
     setDeleteConfirm(null);
   }
 
@@ -397,13 +418,12 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
     doFetch(next, false, activeCategory, sort);
   }
 
-  const filtered = search === ""
-    ? codes
-    : codes.filter(c =>
-        c.brand.toLowerCase().includes(search.toLowerCase()) ||
-        c.code.toLowerCase().includes(search.toLowerCase()) ||
-        c.description.toLowerCase().includes(search.toLowerCase())
-      );
+  // Pendant le chargement complet, on cherche déjà dans les codes affichés.
+  const trouves = enRecherche ? chercher(toutPret ? tout.codes : codes, search, CATEGORY_LABELS) : codes;
+  const MAX_AFFICHES = 60;
+  const filtered = enRecherche ? trouves.slice(0, MAX_AFFICHES) : trouves;
+  const rechercheEnCours = enRecherche && !toutPret && !rechercheKo;
+  const nbResultats = enRecherche ? trouves.length : (nbFiltre ?? codes.length);
 
   return (
     <>
@@ -536,9 +556,12 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
         )}
         <div className="results-meta">
           <p className="results-count">
-            <strong>{filtered.length}</strong> résultat{filtered.length!==1?"s":""}
+            {rechercheEnCours || (loading && !enRecherche)
+              ? <>{enRecherche ? "Recherche en cours…" : "Chargement…"}</>
+              : <><strong>{nbResultats.toLocaleString("fr-FR")}</strong> résultat{nbResultats>1?"s":""}</>}
             {activeCategory!=="Tout" && <> · {CATEGORY_LABELS[activeCategory]}</>}
-            {search && <> pour « {search} »</>}
+            {enRecherche && <> pour « {search.trim()} »</>}
+            {enRecherche && trouves.length > MAX_AFFICHES && <>, les {MAX_AFFICHES} premiers sont affichés</>}
           </p>
         </div>
 
@@ -547,7 +570,7 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
           <strong>Publier mon code</strong>
         </a>
 
-        {loading ? (
+        {(enRecherche ? rechercheEnCours && filtered.length === 0 : loading) ? (
           <div className="loading-wrap">
             {[1,2,3].map(i => (
               <div key={i} className="loading-card">
@@ -569,10 +592,10 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
               <CodeCardItem key={card.id} card={card} index={i} onRate={setRatingModal} onContact={handleContact} onEdit={handleEditOpen} onDelete={c => setDeleteConfirm(c)} currentUserId={currentUserId} />
             ))}
           </div>
-        ) : erreur ? (
+        ) : erreur || rechercheKo ? (
           <div className="empty-state">
             <p>Les codes n'ont pas pu être chargés.</p>
-            <button className="load-more-btn" onClick={() => doFetch(0, true, activeCategory, sort)}>Réessayer</button>
+            <button className="load-more-btn" onClick={() => { setRechercheKo(false); setTout(null); doFetch(0, true, activeCategory, sort); }}>Réessayer</button>
           </div>
         ) : (
           <div className="empty-state">
@@ -581,7 +604,7 @@ export default function CodesClient({ initial, initialTotal }: { initial: LotCod
           </div>
         )}
 
-        {hasMore && !search && (
+        {hasMore && !enRecherche && (
           <div style={{ textAlign:"center", marginTop:"2rem" }}>
             <button className="load-more-btn" onClick={loadMore} disabled={loadingMore}>
               {loadingMore
